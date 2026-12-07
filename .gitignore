@@ -1,0 +1,10 @@
+# Firebase 模擬器與部署暫存
+.demo-data/
+.firebase/
+firebase-debug*.log
+firestore-debug.log
+ui-debug.log
+node_modules/
+# 系統檔案
+.DS_Store
+Thumbs.db
