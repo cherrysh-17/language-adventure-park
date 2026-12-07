@@ -6,7 +6,7 @@
 
 ## ▶️ 立即遊玩
 
-- **線上版**：<https://你的帳號.github.io/儲存庫名稱/>（開啟 GitHub Pages 後，把這行換成你的網址）
+- **線上版**：<https://cherrysh-17.github.io/language-adventure-park/>
 - **下載版**：下載本專案後，用 Chrome 或 Edge 直接開啟 `public/index.html`，不需要安裝任何東西，也可以離線遊玩。
 
 ## ✨ 遊戲特色
@@ -98,7 +98,7 @@
 
 1. 依說明建立 Firebase 專案、部署 Firestore 規則。
 2. 把 Firebase 的 Web 設定 JSON 填入 `public/index.html` 中 `id="park-firebase-config"` 那一行（取代 `null`）。
-3. 到 Firebase **Authentication → Settings → Authorized domains** 加入 `你的帳號.github.io`。
+3. 到 Firebase **Authentication → Settings → Authorized domains** 加入 `cherrysh-17.github.io`。
 
 ## 📄 授權
 
