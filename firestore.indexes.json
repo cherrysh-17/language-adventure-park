@@ -1,0 +1,8 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "parkAccounts", "fieldPath": "save", "indexes": [] },
+    { "collectionGroup": "parkProgress", "fieldPath": "rankings", "indexes": [] },
+    { "collectionGroup": "parkAvatars", "fieldPath": "jpeg", "indexes": [] }
+  ]
+}

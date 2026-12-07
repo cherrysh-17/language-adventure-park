@@ -1,0 +1,171 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function owner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function profile(uid) {
+      return /databases/$(database)/documents/parkProfiles/$(uid);
+    }
+    function avatar(uid) {
+      return /databases/$(database)/documents/parkAvatars/$(uid);
+    }
+    function account(uid) {
+      return /databases/$(database)/documents/parkAccounts/$(uid);
+    }
+    function progress(uid) {
+      return /databases/$(database)/documents/parkProgress/$(uid);
+    }
+    function accountClosed(uid) {
+      return existsAfter(/databases/$(database)/documents/parkClosedAccounts/$(uid));
+    }
+    function inviteCode(code) {
+      return /databases/$(database)/documents/parkCodes/$(code);
+    }
+    function nickname(name) {
+      let key = 'n-' + name.lower();
+      return /databases/$(database)/documents/parkNicknames/$(key);
+    }
+    function holdsNickname(uid, name) {
+      return getAfter(nickname(name)).data.uid == uid;
+    }
+    function friends(uid, peer) {
+      return /databases/$(database)/documents/parkProfiles/$(uid)/friends/$(peer);
+    }
+    function hasConnection(uid) {
+      return signedIn() && exists(friends(request.auth.uid, uid));
+    }
+    function acceptedFriend(uid) {
+      return signedIn() && get(friends(request.auth.uid, uid)).data.status == 'accepted';
+    }
+    function validCode(code) {
+      return code is string && code.matches('^[A-HJ-NP-Z2-9]{10}$');
+    }
+    function validProfile(data) {
+      return data.keys().hasAll(['name', 'code', 'sharing', 'createdAt', 'nicknameVersion'])
+        && data.keys().hasOnly(['name', 'code', 'sharing', 'createdAt', 'nicknameVersion'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
+        && data.name.matches('^[A-Za-z0-9_㐀-䶿一-鿿ぁ-ゖァ-ヺ가-힣-]+( [A-Za-z0-9_㐀-䶿一-鿿ぁ-ゖァ-ヺ가-힣-]+)*$')
+        && validCode(data.code) && data.sharing is bool;
+    }
+    function bounded(value, max) {
+      return value is int && value >= 0 && value <= max;
+    }
+    function validLanguage(data) {
+      return data is map && data.keys().hasAll(['answers', 'correct', 'familiar'])
+        && data.keys().hasOnly(['answers', 'correct', 'familiar'])
+        && bounded(data.answers, 20000000) && bounded(data.correct, data.answers)
+        && bounded(data.familiar, 200);
+    }
+    function validProgress(data) {
+      return data.keys().hasAll(['xp','games','en','ko','day','dailyCorrect','dailyGames','updatedAt'])
+        && data.keys().hasOnly(['xp','games','en','ko','day','dailyCorrect','dailyGames','updatedAt','rankings'])
+        && (!data.keys().hasAny(['rankings']) ||
+          (data.rankings is string && data.rankings.size() <= 16000))
+        && bounded(data.xp, 20000000) && bounded(data.games, 20000000)
+        && validLanguage(data.en) && validLanguage(data.ko)
+        && data.day is string && data.day.matches('^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}$')
+        && bounded(data.dailyCorrect, data.en.correct + data.ko.correct)
+        && bounded(data.dailyGames, data.games)
+        && data.updatedAt == request.time;
+    }
+    function validSave(data) {
+      return data.keys().hasAll(['save', 'rev', 'updatedAt'])
+        && data.keys().hasOnly(['save', 'rev', 'updatedAt'])
+        && data.save is string && data.save.size() <= 240000
+        && bounded(data.rev, 20000000) && data.updatedAt == request.time;
+    }
+    function validFriend(data, status) {
+      return data.keys().hasAll(['status', 'updatedAt'])
+        && data.keys().hasOnly(['status', 'updatedAt'])
+        && data.status == status && data.updatedAt == request.time;
+    }
+    function validAvatar(data) {
+      return (data.kind == 'preset' && data.keys().hasOnly(['kind','id'])
+        && data.id in ['bunny','fox','cat','bear','frog','penguin','otter','robot'])
+        || (data.kind == 'photo' && data.keys().hasOnly(['kind','jpeg'])
+        && data.jpeg is bytes && data.jpeg.size() > 0 && data.jpeg.size() <= 48000);
+    }
+
+    match /parkClosedAccounts/{uid} {
+      allow get: if owner(uid);
+      allow create: if owner(uid)
+        && request.auth.token.auth_time * 1000 >= request.time.toMillis() - 300000
+        && request.resource.data.keys().hasOnly(['closedAt'])
+        && request.resource.data.closedAt == request.time
+        && !existsAfter(profile(uid)) && !existsAfter(account(uid)) && !existsAfter(progress(uid)) && !existsAfter(avatar(uid));
+    }
+
+    match /parkAvatars/{uid} {
+      allow get: if owner(uid) || acceptedFriend(uid);
+      allow create, update: if owner(uid) && !accountClosed(uid)
+        && existsAfter(profile(uid)) && validAvatar(request.resource.data);
+      allow delete: if owner(uid);
+    }
+
+    match /parkProfiles/{uid} {
+      allow get: if owner(uid) || hasConnection(uid);
+      allow create: if owner(uid) && !accountClosed(uid) && validProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && getAfter(inviteCode(request.resource.data.code)).data.uid == uid
+        && holdsNickname(uid, request.resource.data.name)
+        && request.resource.data.nicknameVersion == 1;
+      allow update: if owner(uid) && !accountClosed(uid) && validProfile(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'sharing', 'nicknameVersion'])
+        && request.resource.data.nicknameVersion == 1
+        && holdsNickname(uid, request.resource.data.name);
+      allow delete: if owner(uid) && accountClosed(uid);
+
+      match /friends/{peer} {
+        function otherAfter(status) {
+          return validFriend(getAfter(friends(peer, uid)).data, status);
+        }
+        allow get: if owner(uid) || owner(peer);
+        allow list: if owner(uid);
+        allow create: if uid != peer && exists(profile(uid)) && exists(profile(peer))
+          && !accountClosed(uid) && !accountClosed(peer)
+          && ((owner(uid) && validFriend(request.resource.data, 'sent') && otherAfter('received'))
+          || (owner(peer) && validFriend(request.resource.data, 'received') && otherAfter('sent')));
+        allow update: if uid != peer && validFriend(request.resource.data, 'accepted') && otherAfter('accepted')
+          && !accountClosed(uid) && !accountClosed(peer)
+          && ((owner(uid) && resource.data.status == 'received')
+          || (owner(peer) && resource.data.status == 'sent'));
+        allow delete: if (owner(uid) || owner(peer)) && !existsAfter(friends(peer, uid));
+      }
+    }
+
+    match /parkNicknames/{key} {
+      allow get: if signedIn() && (resource == null || owner(resource.data.uid));
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && key == 'n-' + getAfter(profile(request.auth.uid)).data.name.lower()
+        && getAfter(profile(request.auth.uid)).data.nicknameVersion == 1;
+    }
+
+    match /parkCodes/{code} {
+      allow get: if signedIn() && validCode(code);
+      allow create: if signedIn() && validCode(code)
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(profile(request.auth.uid)).data.code == code;
+      allow delete: if owner(resource.data.uid) && accountClosed(resource.data.uid);
+    }
+
+    match /parkAccounts/{uid} {
+      allow get: if owner(uid);
+      allow create: if owner(uid) && !accountClosed(uid) && validSave(request.resource.data) && request.resource.data.rev == 1;
+      allow update: if owner(uid) && !accountClosed(uid) && validSave(request.resource.data)
+        && request.resource.data.rev == resource.data.rev + 1;
+      allow delete: if owner(uid) && accountClosed(uid);
+    }
+
+    match /parkProgress/{uid} {
+      allow get: if owner(uid) || (acceptedFriend(uid) && get(profile(uid)).data.sharing == true);
+      allow create, update: if owner(uid) && !accountClosed(uid) && validProgress(request.resource.data);
+      allow delete: if owner(uid) && accountClosed(uid);
+    }
+  }
+}
